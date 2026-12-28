@@ -559,6 +559,21 @@ const goToCurrentWeek = () => {
 // 课程详情弹窗
 const selectedCourse = ref<CourseData | null>(null)
 const showCopyMenu = ref(false)
+const copySuccess = ref(false)
+const manualCopyText = ref('')
+const copyField = ref<HTMLTextAreaElement | null>(null)
+let copyTimer: ReturnType<typeof setTimeout> | undefined
+let copyRequest = 0
+
+const resetCopy = () => {
+  // 切换课程或再次复制时，忽略上一次尚未完成的请求。
+  copyRequest++
+  clearTimeout(copyTimer)
+  showCopyMenu.value = false
+  copySuccess.value = false
+  manualCopyText.value = ''
+}
+onUnmounted(resetCopy)
 
 // 格式化周数显示
 const formatWeeks = (weeks: number[]): string => {
@@ -615,20 +630,21 @@ const formatCustomTimeRange = (time: customTime): string => {
 
 // 打开课程详情
 const openCourseDetail = (course: CourseData) => {
+  resetCopy()
   selectedCourse.value = course
-  showCopyMenu.value = false
 }
 
 // 关闭课程详情
 const closeCourseDetail = () => {
+  resetCopy()
   selectedCourse.value = null
-  showCopyMenu.value = false
 }
 
 // 复制课程信息
-const copySuccess = ref(false)
-const copyCourseInfo = (type: 'name' | 'full') => {
+const copyCourseInfo = async (type: 'name' | 'full') => {
   if (!selectedCourse.value) return
+  resetCopy()
+  const request = copyRequest
   const course = selectedCourse.value
   let text = ''
   if (type === 'name') {
@@ -654,13 +670,29 @@ const copyCourseInfo = (type: 'name' | 'full') => {
     ].filter(Boolean)
     text = lines.join('\n')
   }
-  navigator.clipboard.writeText(text).then(() => {
-    showCopyMenu.value = false
-    copySuccess.value = true
-    setTimeout(() => {
-      copySuccess.value = false
-    }, 2000)
-  })
+  try {
+    await navigator.clipboard.writeText(text)
+  } catch {
+    if (request !== copyRequest) return
+    // 部分浏览器和嵌入页面不支持剪贴板 API，保留选中的文本供手动复制。
+    manualCopyText.value = text
+    await nextTick()
+    if (request !== copyRequest || !copyField.value) return
+    copyField.value.focus()
+    copyField.value.select()
+    try {
+      if (!document.execCommand('copy')) return
+    } catch {
+      return
+    }
+    manualCopyText.value = ''
+  }
+
+  if (request !== copyRequest) return
+  copySuccess.value = true
+  copyTimer = setTimeout(() => {
+    copySuccess.value = false
+  }, 2000)
 }
 </script>
 
@@ -865,6 +897,10 @@ const copyCourseInfo = (type: 'name' | 'full') => {
                 </span>
                 <span class="modal-value">{{ selectedCourse.credit }}</span>
               </div>
+              <label v-if="manualCopyText" class="manual-copy">
+                自动复制失败，请手动复制以下内容：
+                <textarea ref="copyField" readonly :value="manualCopyText" :rows="manualCopyText.includes('\n') ? 5 : 1"></textarea>
+              </label>
             </div>
             <div class="modal-footer">
               <div class="copy-wrapper">

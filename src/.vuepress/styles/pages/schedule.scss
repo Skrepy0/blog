@@ -129,6 +129,26 @@
   }
 }
 
+.modal-body .manual-copy {
+  font-size: 14px;
+  color: var(--vp-c-text, #2c3e50);
+
+  textarea {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    margin-top: 6px;
+    padding: 8px;
+    border: 1px solid var(--vp-c-divider, #e0e0e0);
+    border-radius: 8px;
+    background: var(--vp-c-bg-soft, #f5f5f5);
+    color: inherit;
+    font: inherit;
+    resize: vertical;
+    user-select: text;
+  }
+}
+
 .modal-footer {
   display: flex;
   justify-content: flex-end;

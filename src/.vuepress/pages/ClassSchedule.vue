@@ -12,6 +12,7 @@ interface ScheduleConfig {
 
 const scheduleConfig = ref<ScheduleConfig | null>(null)
 const courseData = ref<CourseData[]>([])
+const loadFailed = ref(false)
 const router = useRouter()
 const viewportWidth = ref(0)
 const updateViewportWidth = () => {
@@ -35,11 +36,39 @@ const goHome = () => {
   router.push('/')
 }
 
-onMounted(async () => {
-  const [configRes, dataRes] = await Promise.all([fetch('/assets/data/schedule-config.json'), fetch('/assets/data/schedule-data.json')])
-  scheduleConfig.value = await configRes.json()
-  courseData.value = await dataRes.json()
-})
+const fetchScheduleJson = async (url: string) => {
+  const response = await fetch(url)
+  if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`)
+  return response.json()
+}
+
+const loadSchedule = async () => {
+  loadFailed.value = false
+  try {
+    const [config, courses]: [ScheduleConfig, CourseData[]] = await Promise.all([
+      fetchScheduleJson('/assets/data/schedule-config.json'),
+      fetchScheduleJson('/assets/data/schedule-data.json'),
+    ])
+    if (
+      !Array.isArray(config?.schedules) ||
+      typeof config.firstWeekBeginTime !== 'string' ||
+      !Number.isInteger(config.totalWeek) ||
+      config.totalWeek < 1 ||
+      !Array.isArray(courses) ||
+      !courses.every((course) => Array.isArray(course?.weekTime) && Array.isArray(course.dayTime))
+    ) {
+      throw new Error('课表数据格式错误')
+    }
+
+    // 两份数据都就绪后再显示课表，避免加载失败时误显示为空课表。
+    courseData.value = courses
+    scheduleConfig.value = config
+  } catch (error) {
+    console.error('课表加载失败', error)
+    loadFailed.value = true
+  }
+}
+onMounted(loadSchedule)
 
 // 显示模式: 'current' 仅本周, 'all' 全部
 const displayMode = ref<'current' | 'all'>((localStorage.getItem('schedule-display-mode') as 'current' | 'all') || 'current')
@@ -698,8 +727,11 @@ const copyCourseInfo = async (type: 'name' | 'full') => {
 
 <template>
   <div class="schedule-container" @click="handleClickOutside">
-    <!-- 加载中 -->
-    <div v-if="!scheduleConfig" class="loading">加载中...</div>
+    <div v-if="loadFailed" class="loading" role="alert">
+      课表加载失败，请稍后重试。
+      <button type="button" class="retry-btn" @click="loadSchedule">重新加载</button>
+    </div>
+    <div v-else-if="!scheduleConfig" class="loading" role="status">加载中...</div>
     <!-- 表头 -->
     <template v-else>
       <div class="schedule-header">
@@ -949,6 +981,17 @@ const copyCourseInfo = async (type: 'name' | 'full') => {
   text-align: center;
   padding: 40px;
   color: var(--vp-c-text-mute, #666);
+
+  .retry-btn {
+    display: block;
+    margin: 12px auto 0;
+    padding: 8px 16px;
+    border: 1px solid var(--vp-c-divider, #e0e0e0);
+    border-radius: 8px;
+    background: var(--vp-c-bg-soft, #f5f5f5);
+    color: var(--vp-c-text, #2c3e50);
+    cursor: pointer;
+  }
 }
 
 // 表头

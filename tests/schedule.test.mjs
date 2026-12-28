@@ -18,7 +18,7 @@ const config = JSON.parse(read('../src/.vuepress/public/assets/data/schedule-con
 const data = JSON.parse(read('../src/.vuepress/public/assets/data/schedule-data.json'))
 
 // Execute the component's actual setup logic, with only browser/lifecycle boundaries stubbed.
-async function setup(now = '2026-10-26T12:00:00+08:00') {
+async function setup(now = '2026-10-26T12:00:00+08:00', { clipboard, execCommand } = {}) {
   const mounted = [],
     unmounted = [],
     listeners = new Map(),
@@ -49,6 +49,8 @@ async function setup(now = '2026-10-26T12:00:00+08:00') {
     onUnmounted: (fn) => unmounted.push(fn),
     useRouter: () => ({}),
     localStorage: { getItem: () => null },
+    navigator: { clipboard },
+    document: { execCommand },
     window: {
       innerWidth: 1200,
       addEventListener: (name, fn) => listeners.set(name, fn),
@@ -59,6 +61,7 @@ async function setup(now = '2026-10-26T12:00:00+08:00') {
   vm.runInContext(
     transformSync(
       `${helpers}\n${source}\nglobalThis.api = { currentWeek, courseBlocks, displayMode, resolveOverlaps, calculateCustomTimeRange,
+        openCourseDetail, closeCourseDetail, copyCourseInfo, showCopyMenu, copySuccess, manualCopyText, copyField,
         displayWeek, viewWeek, swipeOffset, isAnimating, transitionDisabled, prevWeek, nextWeek,
         handleTouchStart, handleTouchMove, handleTouchEnd, resetSwipe };`,
       { loader: 'ts' }
@@ -98,6 +101,70 @@ const block = (name, startPeriod, span, weekTime = [7]) => ({
   span,
   day: 1,
   isActiveWeek: weekTime.includes(7),
+})
+
+test('copying a course name closes the menu and clears feedback on close', async () => {
+  const writes = []
+  const app = await setup(undefined, { clipboard: { writeText: async (text) => writes.push(text) } })
+  app.openCourseDetail(data[0])
+  app.showCopyMenu.value = true
+  await app.copyCourseInfo('name')
+  assert.deepEqual(writes, [data[0].name])
+  assert.equal(app.showCopyMenu.value, false)
+  assert.equal(app.copySuccess.value, true)
+  app.closeCourseDetail()
+  assert.equal(app.copySuccess.value, false)
+  assert.equal(app.timers.size, 0)
+})
+
+test('an unavailable clipboard falls back to copying the selected course details', async () => {
+  const calls = []
+  const app = await setup(undefined, { execCommand: (command) => calls.push(command) > 0 })
+  app.copyField.value = { focus: () => calls.push('focus'), select: () => calls.push(app.manualCopyText.value) }
+  app.openCourseDetail({
+    ...data[0],
+    name: '实验课',
+    weekTime: [1, 2],
+    dayTime: [{ day: 1, time: { classBeginTime: '08:30', classEndTime: '10:00' } }],
+    location: '101',
+    teachers: ['张老师'],
+    credit: 2,
+    remarks: '带电脑',
+  })
+  app.showCopyMenu.value = true
+  await app.copyCourseInfo('full')
+  assert.deepEqual(calls, ['focus', '实验课\n周次: 第1-2周\n周一 08:30-10:00\n地点: @101\n教师: 张老师\n学分: 2\n备注: 带电脑', 'copy'])
+  assert.equal(app.showCopyMenu.value, false)
+  assert.equal(app.copySuccess.value, true)
+  assert.equal(app.manualCopyText.value, '')
+  app.dispose()
+  assert.equal(app.timers.size, 0)
+})
+
+test('a denied clipboard write leaves the text available for manual copying if the fallback fails', async () => {
+  const clipboard = { writeText: () => Promise.reject(new Error('NotAllowedError')) }
+  const app = await setup(undefined, { clipboard, execCommand: () => false })
+  app.copyField.value = { focus() {}, select() {} }
+  app.openCourseDetail(data[0])
+  await app.copyCourseInfo('name')
+  assert.equal(app.copySuccess.value, false)
+  assert.equal(app.manualCopyText.value, data[0].name)
+  app.closeCourseDetail()
+  assert.equal(app.manualCopyText.value, '')
+})
+
+test('a delayed clipboard result cannot show feedback for another course', async () => {
+  let finish
+  const pending = new Promise((resolve) => (finish = resolve))
+  const app = await setup(undefined, { clipboard: { writeText: () => pending } })
+  app.openCourseDetail(data[0])
+  const copy = app.copyCourseInfo('name')
+  app.closeCourseDetail()
+  app.openCourseDetail(data[1])
+  finish()
+  await copy
+  assert.equal(app.copySuccess.value, false)
+  assert.equal(app.timers.size, 0)
 })
 
 test('week changes at local Monday midnight', async () => {

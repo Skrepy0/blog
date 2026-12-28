@@ -16,9 +16,10 @@ const helpers = read('../src/.vuepress/utils/functions.ts')
   .replace(/export /g, '')
 const config = JSON.parse(read('../src/.vuepress/public/assets/data/schedule-config.json'))
 const data = JSON.parse(read('../src/.vuepress/public/assets/data/schedule-data.json'))
+const fetchSchedule = async (url) => Response.json(url.includes('config') ? config : data)
 
 // Execute the component's actual setup logic, with only browser/lifecycle boundaries stubbed.
-async function setup(now = '2026-10-26T12:00:00+08:00', { clipboard, execCommand } = {}) {
+async function setup(now = '2026-10-26T12:00:00+08:00', { clipboard, execCommand, fetch = fetchSchedule } = {}) {
   const mounted = [],
     unmounted = [],
     listeners = new Map(),
@@ -56,11 +57,12 @@ async function setup(now = '2026-10-26T12:00:00+08:00', { clipboard, execCommand
       addEventListener: (name, fn) => listeners.set(name, fn),
       removeEventListener: (name) => listeners.delete(name),
     },
-    fetch: async (url) => ({ json: async () => (url.includes('config') ? structuredClone(config) : structuredClone(data)) }),
+    fetch,
   })
   vm.runInContext(
     transformSync(
       `${helpers}\n${source}\nglobalThis.api = { currentWeek, courseBlocks, displayMode, resolveOverlaps, calculateCustomTimeRange,
+        scheduleConfig, loadSchedule, loadFailed,
         openCourseDetail, closeCourseDetail, copyCourseInfo, showCopyMenu, copySuccess, manualCopyText, copyField,
         displayWeek, viewWeek, swipeOffset, isAnimating, transitionDisabled, prevWeek, nextWeek,
         handleTouchStart, handleTouchMove, handleTouchEnd, resetSwipe };`,
@@ -101,6 +103,43 @@ const block = (name, startPeriod, span, weekTime = [7]) => ({
   span,
   day: 1,
   isActiveWeek: weekTime.includes(7),
+})
+
+test('a broken course file never exposes an empty timetable and can be retried', async () => {
+  let broken = true
+  const app = await setup(undefined, {
+    fetch: async (url) => (broken && url.includes('schedule-data') ? new Response('[{') : fetchSchedule(url)),
+  })
+  assert.equal(app.loadFailed.value, true)
+  assert.equal(app.scheduleConfig.value, null)
+
+  broken = false
+  const retry = app.loadSchedule()
+  assert.equal(app.loadFailed.value, false)
+  assert.equal(app.scheduleConfig.value, null)
+  await retry
+  assert.equal(app.loadFailed.value, false)
+  assert.ok(app.courseBlocks.value.length > 0)
+})
+
+test('network errors, HTTP errors and invalid schedule payloads do not render a timetable', async () => {
+  for (const fetch of [
+    async () => Promise.reject(new TypeError('offline')),
+    async (url) => (url.includes('config') ? Response.json(config, { status: 503 }) : fetchSchedule(url)),
+    async (url) => (url.includes('config') ? Response.json({}) : fetchSchedule(url)),
+    async (url) => (url.includes('config') ? fetchSchedule(url) : Response.json([{}])),
+  ]) {
+    const app = await setup(undefined, { fetch })
+    assert.equal(app.loadFailed.value, true)
+    assert.equal(app.scheduleConfig.value, null)
+  }
+})
+
+test('a successful empty course list is a valid timetable', async () => {
+  const app = await setup(undefined, { fetch: async (url) => (url.includes('config') ? fetchSchedule(url) : Response.json([])) })
+  assert.equal(app.loadFailed.value, false)
+  assert.ok(app.scheduleConfig.value)
+  assert.equal(app.courseBlocks.value.length, 0)
 })
 
 test('copying a course name closes the menu and clears feedback on close', async () => {
